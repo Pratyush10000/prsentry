@@ -40,7 +40,7 @@ const start = async () => {
 
   const app = createApp({ config, enqueueReview: queues.enqueueReview, publish, metrics, checkHealth });
   const server = http.createServer(app);
-  const io = new Server(server);
+  const io = new Server(server, { transports: ['websocket'] });
 
   await subscriber.subscribe(EVENTS_CHANNEL);
   subscriber.on('message', (channel, message) => {

@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const request = require('supertest');
+const { io: ioClient } = require('socket.io-client');
 const { sign } = require('../src/github/signature');
 const { startMockUpstream, startStack, stopStack, waitFor } = require('./helpers/harness');
 
@@ -151,6 +152,30 @@ test('failing LLM retries, then lands in failed state; admin retry is guarded', 
   assert.equal(retry.status, 202);
   const done = await waitForStatus(review._id, ['completed']);
   assert.equal(done.error, null);
+});
+
+test('live updates use WebSocket only and reach a dashboard socket', async () => {
+  const polling = await fetch(`${API}/socket.io/?EIO=4&transport=polling`);
+  assert.equal(polling.status, 400);
+
+  const socket = ioClient(API, { transports: ['websocket'], reconnection: false });
+  try {
+    await new Promise((resolve, reject) => {
+      socket.once('connect', resolve);
+      socket.once('connect_error', reject);
+    });
+    const events = [];
+    socket.on('review_updated', (event) => events.push(event));
+
+    const res = await sendWebhook(prPayload('acme/app', 30, 'sha-30'));
+    assert.equal(res.status, 202);
+    await waitFor(
+      () => events.some((e) => e.id === res.body.reviewId && e.status === 'completed'),
+      { label: 'completed review event on the socket' }
+    );
+  } finally {
+    socket.close();
+  }
 });
 
 test('stats, list and metrics reflect processed reviews', async () => {

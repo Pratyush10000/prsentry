@@ -151,7 +151,7 @@
   });
 
   let pending = null;
-  const socket = io();
+  const socket = io({ transports: ['websocket'] });
   const live = document.getElementById('live');
   socket.on('connect', () => { live.className = 'on'; live.textContent = 'live'; });
   socket.on('disconnect', () => { live.className = 'off'; live.textContent = 'offline'; });
