@@ -102,6 +102,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      contents: read
       packages: write
     env:
       IMAGE: ghcr.io/pratyush10000/prsentry
@@ -114,9 +115,19 @@ jobs:
 
       - name: Publish one tag for both architectures
         run: |
-          docker buildx imagetools create -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:latest" \
+          docker buildx imagetools create -t "$IMAGE:$GITHUB_SHA" \
             "$IMAGE:$GITHUB_SHA-amd64" "$IMAGE:$GITHUB_SHA-arm64"
           docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA"
+
+      - name: Move latest only while this is the newest commit on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA" ]; then
+            docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$GITHUB_SHA"
+          else
+            echo "main has a newer commit; leaving latest where it is."
+          fi
 
   deploy:
     needs: manifest
@@ -141,10 +152,15 @@ jobs:
         run: |
           current=$(yq '.image.tag' charts/prsentry/values.yaml)
           status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$current...$GITHUB_SHA" --jq .status)
-          if [ "$status" != "ahead" ]; then
-            echo "The deployed commit $current is not older than $GITHUB_SHA ($status); nothing to deploy."
-            exit 0
-          fi
+          case "$status" in
+            ahead) ;;
+            behind|identical)
+              echo "The deployed commit $current is already at or past $GITHUB_SHA ($status); nothing to deploy."
+              exit 0 ;;
+            *)
+              echo "::error::The deployed commit $current is not in the history of $GITHUB_SHA ($status). Set the tag in prsentry-platform by hand."
+              exit 1 ;;
+          esac
           sed -i -E "s/^(  tag: ).*/\1\"$GITHUB_SHA\"/" charts/prsentry/values.yaml
           test "$(yq '.image.tag' charts/prsentry/values.yaml)" = "$GITHUB_SHA"
           git config user.name "github-actions[bot]"
