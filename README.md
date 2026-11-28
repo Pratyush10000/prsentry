@@ -19,7 +19,7 @@ GitHub ──webhook──▶ API (Express) ──BullMQ──▶ Worker ──�
 - **Diff budget**: skips lockfiles, binaries, `dist/`, `vendor/`; caps files and characters so large PRs don't blow the token limit.
 - **Structured output**: LLM JSON is validated and normalized (unknown files and invalid lines are dropped, severities clamped, findings sorted critical first).
 - **Cost tracking**: prompt/completion tokens and USD cost per review, plus 7-day totals.
-- **Observability**: `/health` (Mongo + Redis), Prometheus metrics on the API and worker (webhooks, queue depth, review duration, tokens, cost, findings by severity).
+- **Observability**: `/health` (Mongo + Redis), Prometheus metrics on the API and worker (webhooks, queue depth, review duration, tokens, cost, findings by severity). Counters start at zero so alerts see the first event after a restart. The Grafana dashboard and the alert rules (failing reviews, backlog, dead-letter jobs, API or worker down) live in [prsentry-platform](https://github.com/Pratyush10000/prsentry-platform#monitoring).
 - **Deploy**: Dockerfile (non-root, healthcheck, no npm, npx, yarn or corepack in the runtime image), Docker Compose, Kubernetes manifests, and GitHub Actions CI that runs the tests, builds the image for amd64 and arm64 and deploys it through GitOps (see [Deployment](#deployment-gitops)).
 - **Image scanning**: CI scans each image with [Trivy](https://trivy.dev) and fails the build on fixable HIGH or CRITICAL vulnerabilities or leaked secrets. Results appear in the repo's Security tab, and an image is pushed to GHCR only from `main` and only after its scan passes. Every action is pinned to a commit SHA.
 
