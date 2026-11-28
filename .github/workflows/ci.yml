@@ -8,9 +8,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       mongodb:
         image: mongo:7
@@ -38,38 +43,47 @@ jobs:
           MONGO_URI: mongodb://localhost:27017/prsentry_ci
           REDIS_URI: redis://localhost:6379
 
-  docker:
+  image:
     needs: test
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
       security-events: write
     env:
       IMAGE: ghcr.io/pratyush10000/prsentry
+      ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Build image
-        run: docker build -t "$IMAGE:$GITHUB_SHA" .
+        run: docker build -t "$IMAGE:$GITHUB_SHA-$ARCH" .
 
       - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
           version: v0.76.2
 
       - name: Scan image for the Security tab
-        run: trivy image --severity CRITICAL,HIGH --ignore-unfixed --format sarif --output trivy.sarif "$IMAGE:$GITHUB_SHA"
+        run: trivy image --severity CRITICAL,HIGH --ignore-unfixed --format sarif --output trivy.sarif "$IMAGE:$GITHUB_SHA-$ARCH"
 
       - name: Upload scan results
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy.sarif
-          category: trivy-image
+          category: trivy-image-${{ matrix.arch }}
 
       - name: Fail on serious vulnerabilities
-        run: trivy image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 "$IMAGE:$GITHUB_SHA"
+        run: trivy image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 "$IMAGE:$GITHUB_SHA-$ARCH"
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: github.event_name == 'push'
@@ -80,7 +94,60 @@ jobs:
 
       - name: Push image
         if: github.event_name == 'push'
+        run: docker push "$IMAGE:$GITHUB_SHA-$ARCH"
+
+  manifest:
+    needs: image
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    env:
+      IMAGE: ghcr.io/pratyush10000/prsentry
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish one tag for both architectures
         run: |
-          docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
-          docker push "$IMAGE:$GITHUB_SHA"
-          docker push "$IMAGE:latest"
+          docker buildx imagetools create -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:latest" \
+            "$IMAGE:$GITHUB_SHA-amd64" "$IMAGE:$GITHUB_SHA-arm64"
+          docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA"
+
+  deploy:
+    needs: manifest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Pratyush10000/prsentry-platform
+          ref: main
+          path: platform
+          ssh-key: ${{ secrets.PLATFORM_DEPLOY_KEY }}
+          persist-credentials: true
+
+      - name: Point the chart at the new image
+        working-directory: platform
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(yq '.image.tag' charts/prsentry/values.yaml)
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$current...$GITHUB_SHA" --jq .status)
+          if [ "$status" != "ahead" ]; then
+            echo "The deployed commit $current is not older than $GITHUB_SHA ($status); nothing to deploy."
+            exit 0
+          fi
+          sed -i -E "s/^(  tag: ).*/\1\"$GITHUB_SHA\"/" charts/prsentry/values.yaml
+          test "$(yq '.image.tag' charts/prsentry/values.yaml)" = "$GITHUB_SHA"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Deploy prsentry ${GITHUB_SHA::7}"
+          git push origin HEAD:main || { git pull --rebase origin main && git push origin HEAD:main; }
