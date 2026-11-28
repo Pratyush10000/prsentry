@@ -1,0 +1,77 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prsentry-api
+  namespace: prsentry
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: prsentry-api }
+  template:
+    metadata:
+      labels: { app: prsentry-api }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3000"
+    spec:
+      containers:
+        - name: api
+          image: prsentry:local
+          imagePullPolicy: IfNotPresent
+          command: ["node", "server.js"]
+          ports: [{ containerPort: 3000 }]
+          envFrom:
+            - configMapRef: { name: prsentry-config }
+            - secretRef: { name: prsentry-secrets }
+          readinessProbe:
+            httpGet: { path: /health, port: 3000 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 3000 }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prsentry-api
+  namespace: prsentry
+spec:
+  selector: { app: prsentry-api }
+  ports: [{ port: 80, targetPort: 3000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prsentry-worker
+  namespace: prsentry
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: prsentry-worker }
+  template:
+    metadata:
+      labels: { app: prsentry-worker }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9100"
+    spec:
+      containers:
+        - name: worker
+          image: prsentry:local
+          imagePullPolicy: IfNotPresent
+          command: ["node", "worker.js"]
+          ports: [{ containerPort: 9100 }]
+          envFrom:
+            - configMapRef: { name: prsentry-config }
+            - secretRef: { name: prsentry-secrets }
+          livenessProbe:
+            httpGet: { path: /health, port: 9100 }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { cpu: 500m, memory: 256Mi }

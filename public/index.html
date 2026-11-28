@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRSentry</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%2358a6ff' d='M8 0 1 3v5c0 4 3 7 7 8 4-1 7-4 7-8V3z'/%3E%3C/svg%3E">
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --red:#f85149; --yellow:#d29922; --green:#3fb950; --blue:#58a6ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; justify-content:space-between; padding:16px 24px; border-bottom:1px solid var(--border); }
+  header h1 { margin:0; font-size:18px; }
+  #live { font-size:12px; color:var(--muted); }
+  #live.on::before { content:"● "; color:var(--green); }
+  #live.off::before { content:"● "; color:var(--red); }
+  main { max-width:1200px; margin:0 auto; padding:24px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin-bottom:24px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:14px; }
+  .card .label { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .card .value { font-size:24px; font-weight:600; margin-top:4px; }
+  .layout { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:8px; overflow:hidden; }
+  .panel h2 { font-size:14px; margin:0; padding:12px 14px; border-bottom:1px solid var(--border); }
+  table { width:100%; border-collapse:collapse; }
+  td, th { padding:10px 14px; border-bottom:1px solid var(--border); text-align:left; vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  tr.row { cursor:pointer; }
+  tr.row:hover, tr.row.selected { background:#1f2630; }
+  .muted { color:var(--muted); font-size:12px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; border:1px solid var(--border); }
+  .s-completed { color:var(--green); } .s-failed { color:var(--red); } .s-processing { color:var(--blue); } .s-queued { color:var(--muted); }
+  .r-high { color:var(--red); } .r-medium { color:var(--yellow); } .r-low { color:var(--green); }
+  #detail { padding:14px; }
+  .finding { border:1px solid var(--border); border-radius:6px; padding:10px; margin-top:10px; }
+  .finding .sev-critical { color:var(--red); } .finding .sev-warning { color:var(--yellow); } .finding .sev-info { color:var(--blue); }
+  pre { white-space:pre-wrap; background:#0b0f14; padding:8px; border-radius:6px; margin:6px 0 0; }
+  a { color:var(--blue); }
+  .empty { padding:24px; color:var(--muted); text-align:center; }
+  .bars { display:flex; align-items:flex-end; gap:6px; height:60px; padding:10px 14px; }
+  .bar { flex:1; background:var(--blue); border-radius:3px 3px 0 0; min-height:2px; position:relative; }
+  .bar span { position:absolute; bottom:-18px; left:0; right:0; text-align:center; font-size:10px; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🛡️ PRSentry</h1>
+  <span id="live" class="off">offline</span>
+</header>
+<main>
+  <section class="cards" id="cards"></section>
+  <section class="panel" style="margin-bottom:16px">
+    <h2>Reviews per day (last 7 days)</h2>
+    <div class="bars" id="bars"></div>
+    <div style="height:18px"></div>
+  </section>
+  <section class="layout">
+    <div class="panel">
+      <h2>Recent reviews</h2>
+      <table>
+        <thead><tr><th>Pull request</th><th>Status</th><th>Risk</th><th>Findings</th><th>Cost</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="panel">
+      <h2>Details</h2>
+      <div id="detail" class="empty">Select a review</div>
+    </div>
+  </section>
+</main>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+  const usd = (n) => '$' + Number(n || 0).toFixed(4);
+  const safeUrl = (u) => (typeof u === 'string' && /^https:\/\//.test(u) ? u : '#');
+  let reviews = [];
+  let selected = null;
+
+  const renderCards = (t) => {
+    const items = [
+      ['Reviews', t.total], ['Completed', t.completed], ['Failed', t.failed], ['In queue', t.pending],
+      ['High risk', t.highRisk], ['Findings', t.findings], ['Tokens', t.tokens.toLocaleString()],
+      ['LLM spend', usd(t.costUsd)], ['Avg time', t.avgDurationMs ? (t.avgDurationMs / 1000).toFixed(1) + 's' : '–']
+    ];
+    document.getElementById('cards').innerHTML = items
+      .map(([label, value]) => `<div class="card"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div></div>`)
+      .join('');
+  };
+
+  const renderBars = (daily) => {
+    const el = document.getElementById('bars');
+    if (!daily.length) { el.innerHTML = '<div class="muted">No data yet</div>'; return; }
+    const max = Math.max(...daily.map((d) => d.reviews), 1);
+    el.innerHTML = daily
+      .map((d) => `<div class="bar" title="${esc(d.date)}: ${d.reviews} reviews, ${usd(d.costUsd)}" style="height:${(d.reviews / max) * 100}%"><span>${esc(d.date.slice(5))}</span></div>`)
+      .join('');
+  };
+
+  const renderRows = () => {
+    const body = document.getElementById('rows');
+    if (!reviews.length) { body.innerHTML = '<tr><td colspan="5" class="empty">No reviews yet. Open a pull request on a connected repository.</td></tr>'; return; }
+    body.innerHTML = reviews
+      .map((r) => `<tr class="row ${r._id === selected ? 'selected' : ''}" data-id="${esc(r._id)}">
+        <td><div>${esc(r.repo)}#${esc(r.prNumber)}</div><div class="muted">${esc(r.title)}</div></td>
+        <td><span class="pill s-${esc(r.status)}">${esc(r.status)}</span></td>
+        <td class="r-${esc(r.risk)}">${esc(r.risk || '–')}</td>
+        <td>${r.findings ? r.findings.length : 0}</td>
+        <td>${usd(r.costUsd)}</td></tr>`)
+      .join('');
+  };
+
+  const renderDetail = (r) => {
+    const el = document.getElementById('detail');
+    el.classList.remove('empty');
+    const findings = (r.findings || [])
+      .map((f) => `<div class="finding"><div><b class="sev-${esc(f.severity)}">${esc(f.severity)}</b> · ${esc(f.category)} · <b>${esc(f.title)}</b></div>
+        ${f.file ? `<div class="muted">${esc(f.file)}${f.line ? ':' + esc(f.line) : ''}</div>` : ''}
+        ${f.detail ? `<div>${esc(f.detail)}</div>` : ''}
+        ${f.suggestion ? `<pre>${esc(f.suggestion)}</pre>` : ''}</div>`)
+      .join('');
+    el.innerHTML = `<div><a href="${esc(safeUrl(r.prUrl))}" target="_blank" rel="noopener">${esc(r.repo)}#${esc(r.prNumber)}</a> by ${esc(r.author || 'unknown')}</div>
+      <div class="muted">${esc(r.headSha ? r.headSha.slice(0, 7) : '')} · ${esc(r.model || '')} · ${(r.promptTokens || 0) + (r.completionTokens || 0)} tokens · ${usd(r.costUsd)} · ${r.durationMs ? (r.durationMs / 1000).toFixed(1) + 's' : ''}</div>
+      ${r.error ? `<pre class="s-failed">${esc(r.error)}</pre>` : ''}
+      ${r.summary ? `<p>${esc(r.summary)}</p>` : ''}
+      ${r.commentUrl ? `<div><a href="${esc(safeUrl(r.commentUrl))}" target="_blank" rel="noopener">View PR comment</a></div>` : ''}
+      ${findings || (r.status === 'completed' ? '<p class="muted">No findings.</p>' : '')}`;
+  };
+
+  const load = async () => {
+    const [list, stats] = await Promise.all([
+      fetch('/api/reviews?limit=50').then((r) => r.json()),
+      fetch('/api/stats').then((r) => r.json())
+    ]);
+    reviews = list.reviews;
+    renderRows();
+    renderCards(stats.totals);
+    renderBars(stats.daily);
+  };
+
+  const select = async (id) => {
+    selected = id;
+    renderRows();
+    const res = await fetch('/api/reviews/' + encodeURIComponent(id));
+    if (res.ok) renderDetail((await res.json()).review);
+  };
+
+  document.getElementById('rows').addEventListener('click', (e) => {
+    const row = e.target.closest('tr.row');
+    if (row) select(row.dataset.id);
+  });
+
+  let pending = null;
+  const socket = io();
+  const live = document.getElementById('live');
+  socket.on('connect', () => { live.className = 'on'; live.textContent = 'live'; });
+  socket.on('disconnect', () => { live.className = 'off'; live.textContent = 'offline'; });
+  socket.on('review_updated', (ev) => {
+    clearTimeout(pending);
+    pending = setTimeout(() => { load(); if (selected === ev.id) select(ev.id); }, 300);
+  });
+
+  load();
+</script>
+</body>
+</html>

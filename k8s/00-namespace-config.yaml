@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: prsentry
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prsentry-config
+  namespace: prsentry
+data:
+  MONGO_URI: mongodb://mongodb:27017/prsentry
+  REDIS_URI: redis://redis:6379
+  AI_BASE_URL: https://api.groq.com/openai/v1
+  AI_MODEL: llama-3.3-70b-versatile
+  WORKER_CONCURRENCY: "2"
+  JOB_ATTEMPTS: "3"
