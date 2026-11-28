@@ -1,13 +1,14 @@
 const Review = require('../models/Review');
 const { verifySignature } = require('../github/signature');
 const { toEvent } = require('../review/processor');
+const { webhookEventLabel } = require('../metrics');
 
 const REVIEW_ACTIONS = new Set(['opened', 'synchronize', 'reopened', 'ready_for_review']);
 
 const createWebhookHandler = ({ config, enqueueReview, publish, metrics }) => async (req, res) => {
   const event = req.get('x-github-event') || 'unknown';
   const deliveryId = req.get('x-github-delivery') || null;
-  const count = (result) => metrics.webhooks.inc({ event, result });
+  const count = (result) => metrics.webhooks.inc({ event: webhookEventLabel(event), result });
 
   if (!verifySignature(config.github.webhookSecret, req.body, req.get('x-hub-signature-256'))) {
     count('bad_signature');

@@ -191,8 +191,12 @@ test('stats, list and metrics reflect processed reviews', async () => {
 
   assert.equal((await request(API).get('/api/reviews/not-an-id')).status, 400);
 
+  assert.equal((await sendWebhook({ zen: 'x' }, { event: 'made-up-event-123', secret: 'wrong' })).status, 401);
+
   const metrics = await request(API).get('/metrics');
   assert.match(metrics.text, /prsentry_webhooks_total\{event="pull_request",result="queued"[,}]/);
+  assert.match(metrics.text, /prsentry_webhooks_total\{event="other",result="bad_signature",service="prsentry-api"\} 1/);
+  assert.doesNotMatch(metrics.text, /made-up-event-123/);
 
   const workerMetrics = await fetch(`http://127.0.0.1:${PORT + 1}/metrics`).then((r) => r.text());
   assert.match(workerMetrics, /prsentry_reviews_total\{outcome="completed"[,}]/);

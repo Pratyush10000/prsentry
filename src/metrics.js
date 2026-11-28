@@ -1,5 +1,9 @@
 const client = require('prom-client');
 
+const WEBHOOK_EVENTS = ['pull_request', 'ping'];
+
+const webhookEventLabel = (event) => (WEBHOOK_EVENTS.includes(event) ? event : 'other');
+
 const createMetrics = (role) => {
   const registry = new client.Registry();
   registry.setDefaultLabels({ service: `prsentry-${role}` });
@@ -47,6 +51,11 @@ const createMetrics = (role) => {
     registers: [registry]
   });
 
+  for (const event of [...WEBHOOK_EVENTS, 'other']) webhooks.inc({ event, result: 'bad_signature' }, 0);
+  for (const outcome of ['completed', 'failed', 'retried']) reviews.inc({ outcome }, 0);
+  for (const type of ['prompt', 'completion']) tokens.inc({ type }, 0);
+  for (const severity of ['critical', 'warning', 'info']) findings.inc({ severity }, 0);
+
   const recordSuccess = ({ durationMs, usage, costUsd, findings: list }) => {
     reviews.inc({ outcome: 'completed' });
     duration.observe(durationMs / 1000);
@@ -63,4 +72,4 @@ const createMetrics = (role) => {
   return { registry, webhooks, queueJobs, recordSuccess, recordFailure };
 };
 
-module.exports = { createMetrics };
+module.exports = { createMetrics, webhookEventLabel };
