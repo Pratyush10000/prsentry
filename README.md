@@ -20,8 +20,8 @@ GitHub ──webhook──▶ API (Express) ──BullMQ──▶ Worker ──�
 - **Structured output**: LLM JSON is validated and normalized (unknown files and invalid lines are dropped, severities clamped, findings sorted critical first).
 - **Cost tracking**: prompt/completion tokens and USD cost per review, plus 7-day totals.
 - **Observability**: `/health` (Mongo + Redis), Prometheus metrics on the API and worker (webhooks, queue depth, review duration, tokens, cost, findings by severity).
-- **Deploy**: Dockerfile (non-root, healthcheck, no package managers in the runtime image), Docker Compose, Kubernetes manifests, GitHub Actions CI that runs the tests and builds the image.
-- **Image scanning**: CI scans the image with [Trivy](https://trivy.dev) and fails the build on fixable HIGH or CRITICAL vulnerabilities or leaked secrets. Results appear in the repo's Security tab, and the image is pushed to GHCR only from `main` and only after the scan passes. Every action is pinned to a commit SHA.
+- **Deploy**: Dockerfile (non-root, healthcheck, no package managers in the runtime image), Docker Compose, Kubernetes manifests, and GitHub Actions CI that runs the tests, builds the image for amd64 and arm64 and deploys it through GitOps (see [Deployment](#deployment-gitops)).
+- **Image scanning**: CI scans each image with [Trivy](https://trivy.dev) and fails the build on fixable HIGH or CRITICAL vulnerabilities or leaked secrets. Results appear in the repo's Security tab, and an image is pushed to GHCR only from `main` and only after its scan passes. Every action is pinned to a commit SHA.
 
 ## Quick start (Docker Compose)
 
@@ -89,7 +89,18 @@ npm test
 
 Unit tests cover signatures, diff filtering, JSON normalization, cost and comment formatting. Integration tests start the real API and worker against a mock GitHub + LLM server and check the full flow: signature rejection, ignored events, review and comment creation, duplicate deliveries, comment updates on new pushes, retries, failure and admin retry, stats and metrics.
 
-## Kubernetes
+## Deployment (GitOps)
+
+Every push to `main` is deployed automatically to a Kubernetes cluster by [Argo CD](https://argo-cd.readthedocs.io). The deployment config (Helm chart and Argo CD setup) lives in a separate repo, [prsentry-platform](https://github.com/Pratyush10000/prsentry-platform):
+
+1. CI runs the tests, then builds the image on an amd64 and an arm64 runner, scans each with Trivy, and pushes it only if the scan passes.
+2. CI publishes one multi-arch tag, `ghcr.io/pratyush10000/prsentry:<commit>`, so the same tag runs on Intel/AMD and ARM machines.
+3. CI writes that tag into prsentry-platform's `values.yaml` with a deploy key that can write to that repo only. Only jobs on `main` can use the key, through the `production` environment, so pull requests never see it. CI never deploys an older commit over a newer one.
+4. Argo CD sees the commit and rolls out the new pods. To roll back, revert the deploy commit in prsentry-platform.
+
+### Plain manifests
+
+`k8s/` holds simple manifests if you want to try PRSentry on any cluster without Argo CD:
 
 ```bash
 kubectl apply -f k8s/00-namespace-config.yaml
