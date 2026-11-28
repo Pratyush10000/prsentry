@@ -20,7 +20,8 @@ GitHub ──webhook──▶ API (Express) ──BullMQ──▶ Worker ──�
 - **Structured output**: LLM JSON is validated and normalized (unknown files and invalid lines are dropped, severities clamped, findings sorted critical first).
 - **Cost tracking**: prompt/completion tokens and USD cost per review, plus 7-day totals.
 - **Observability**: `/health` (Mongo + Redis), Prometheus metrics on the API and worker (webhooks, queue depth, review duration, tokens, cost, findings by severity).
-- **Deploy**: Dockerfile (non-root, healthcheck), Docker Compose, Kubernetes manifests, GitHub Actions CI that tests and pushes the image to GHCR.
+- **Deploy**: Dockerfile (non-root, healthcheck, no package managers in the runtime image), Docker Compose, Kubernetes manifests, GitHub Actions CI that runs the tests and builds the image.
+- **Image scanning**: CI scans the image with [Trivy](https://trivy.dev) and fails the build on fixable HIGH or CRITICAL vulnerabilities or leaked secrets. Results appear in the repo's Security tab, and the image is pushed to GHCR only from `main` and only after the scan passes. Every action is pinned to a commit SHA.
 
 ## Quick start (Docker Compose)
 
@@ -97,7 +98,7 @@ kubectl apply -f k8s/secret.yaml -f k8s/datastores.yaml -f k8s/app.yaml
 kubectl -n prsentry port-forward svc/prsentry-api 3000:80
 ```
 
-Set the image in `k8s/app.yaml` to the one CI pushes (`ghcr.io/<owner>/<repo>:latest`).
+Set the image in `k8s/app.yaml` to the one CI pushes (`ghcr.io/pratyush10000/prsentry:latest`). Image names must be lowercase.
 
 ## Credits
 
